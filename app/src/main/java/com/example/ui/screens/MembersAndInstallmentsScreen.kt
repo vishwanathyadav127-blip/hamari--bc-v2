@@ -1,33 +1,30 @@
 package com.example.ui.screens
 
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
-import android.content.Intent
 import android.net.Uri
+import android.provider.ContactsContract
 import android.widget.Toast
-import androidx.compose.foundation.BorderStroke
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.model.BcCalculator
 import com.example.model.Committee
 import com.example.model.CommitteeMember
 import com.example.model.RoundRecord
@@ -54,36 +51,37 @@ fun MembersAndInstallmentsScreen(
     val context = LocalContext.current
     val db = remember { Firebase.firestore }
 
-    var showAddDialog by remember { mutableStateOf(false) }
+    var showManualAddDialog by remember { mutableStateOf(false) }
     var newName by remember { mutableStateOf("") }
     var newMobile by remember { mutableStateOf("") }
 
-    // नियम व UPI / QR स्टेट्स
-    var dueDayOfMonth by remember { mutableStateOf(10) }
-    var dailyLateFine by remember { mutableStateOf(100L) }
-    var adminUpiId by remember { mutableStateOf("") }
-    var adminUpiName by remember { mutableStateOf("Krishiv Group") }
-    var qrImageUrl by remember { mutableStateOf("") }
-
-    // लोकल पेमेंट मोड और टाइमस्टैम्प ट्रैकिंग
-    var paymentTimestamps by remember { mutableStateOf(mapOf<String, Long>()) }
-    var paymentModes by remember { mutableStateOf(mapOf<String, String>()) }
-    var memberForModeDialog by remember { mutableStateOf<CommitteeMember?>(null) }
-
-    // टैब स्विचर: 0 = सदस्य व किस्त, 1 = 1 साल का लेजर (12 महीने)
+    var dueDayOfMonth by remember { mutableStateOf(25) }
+    var dailyLateFine by remember { mutableStateOf(200L) }
     var selectedTab by remember { mutableStateOf(0) }
 
     LaunchedEffect(Unit) {
         try {
             val doc = db.collection("group_settings").document("rules").get().await()
             if (doc.exists()) {
-                dueDayOfMonth = (doc.getLong("dueDayOfMonth") ?: 10L).toInt().coerceIn(1, 28)
-                dailyLateFine = (doc.getLong("dailyLateFine") ?: 100L).coerceAtLeast(0L)
-                adminUpiId = doc.getString("adminUpiId") ?: ""
-                adminUpiName = doc.getString("adminUpiName") ?: "Krishiv Group"
-                qrImageUrl = doc.getString("qrImageUrl") ?: ""
+                dueDayOfMonth = (doc.getLong("dueDayOfMonth") ?: 25L).toInt().coerceIn(1, 28)
+                dailyLateFine = (doc.getLong("dailyLateFine") ?: 200L).coerceAtLeast(0L)
             }
-        } catch (_: Exception) {}
+        } catch (_: Exception) {
+        }
+    }
+
+    val contactPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickContact()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            val picked = extractNameAndPhone(context, uri)
+            if (picked != null) {
+                onAddMember(picked.first, picked.second)
+                Toast.makeText(context, "${picked.first} जुड़ गए!", Toast.LENGTH_SHORT).show()
+            } else {
+                Toast.makeText(context, "नंबर नहीं मिला, हाथ से जोड़ें।", Toast.LENGTH_SHORT).show()
+            }
+        }
     }
 
     val overdueDays = remember(dueDayOfMonth) {
@@ -99,394 +97,217 @@ fun MembersAndInstallmentsScreen(
     }
 
     val paidCount = members.count { it.isPaid }
+    val pendingCount = (members.size - paidCount).coerceAtLeast(0)
+    val yearlyRounds = remember(rounds) { rounds.takeLast(12).reversed() }
     val dateFormatter = remember { SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.getDefault()) }
 
-    // 1 साल (अधिकतम 12 दौर) का सुरक्षित लेजर
-    val yearlyRounds = remember(rounds) {
-        rounds.takeLast(12).reversed()
-    }
+    val headerGreen = Color(0xFF075E54)
+    val actionGreen = Color(0xFF128C7E)
 
-    Box(
+    Column(
         modifier = modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background),
-        contentAlignment = Alignment.TopCenter
+            .background(Color(0xFFF5F6F8))
+            .padding(12.dp)
     ) {
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxWidth()
-                .widthIn(max = 640.dp),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 90.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+        // ऊपर कुल सदस्य / जमा / बाकी का सार
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(containerColor = headerGreen),
+            shape = RoundedCornerShape(12.dp)
         ) {
-            // मुख्य हेडर कार्ड
-            item {
-                Card(
-                    shape = RoundedCornerShape(20.dp),
-                    colors = CardDefaults.cardColors(containerColor = Color(0xFF0F172A)),
-                    border = BorderStroke(1.5.dp, Color(0xFFFFD700)),
-                    modifier = Modifier.fillMaxWidth()
+            Column(modifier = Modifier.padding(14.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column {
-                                Text(
-                                    "किस्त व लेखा-जोखा • दौर #${committee.roundNumber}",
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color(0xFFFFD700)
-                                )
-                                Text(
-                                    "प्रति सदस्य किस्त: ${BcCalculator.formatRupees(installmentAmount)}",
-                                    fontSize = 18.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = Color.White
-                                )
-                            }
-                            Surface(color = Color(0xFF14532D), shape = RoundedCornerShape(12.dp)) {
-                                Text(
-                                    "जमा: $paidCount / ${members.size}",
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color(0xFF4ADE80),
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                                )
-                            }
-                        }
-
-                        Surface(
-                            color = if (overdueDays > 0) Color(0xFF7F1D1D) else Color(0xFF1E293B),
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text(
-                                    "Last Due Date: हर महीने की $dueDayOfMonth तारीख",
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = Color.White
-                                )
-                                Text(
-                                    text = if (overdueDays > 0) "लेट फाइन: ${BcCalculator.formatRupees(currentLateFine)} ($overdueDays दिन)" else "फाइन: ₹${dailyLateFine}/दिन",
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (overdueDays > 0) Color(0xFFFCA5A5) else Color(0xFFFFD700)
-                                )
-                            }
-                        }
-
-                        // UPI / QR पेमेंट पट्टी (यदि एडमिन ने सेट किया हो)
-                        if (adminUpiId.isNotBlank() || qrImageUrl.isNotBlank()) {
-                            Surface(
-                                color = Color(0xFF1E293B),
-                                shape = RoundedCornerShape(10.dp),
-                                border = BorderStroke(1.dp, Color(0xFF38BDF8).copy(alpha = 0.4f)),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text("ऑनलाइन किस्त जमा (UPI / QR)", fontSize = 11.sp, color = Color(0xFF38BDF8), fontWeight = FontWeight.Bold)
-                                        if (adminUpiId.isNotBlank()) {
-                                            Text("UPI: $adminUpiId ($adminUpiName)", fontSize = 12.sp, color = Color.White, fontWeight = FontWeight.SemiBold)
-                                        }
-                                        if (qrImageUrl.isNotBlank()) {
-                                            Text("QR नोट: $qrImageUrl", fontSize = 11.sp, color = Color(0xFFCBD5E1))
-                                        }
-                                    }
-                                    if (adminUpiId.isNotBlank()) {
-                                        IconButton(
-                                            onClick = {
-                                                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                                clipboard.setPrimaryClip(ClipData.newPlainText("UPI ID", adminUpiId))
-                                                Toast.makeText(context, "UPI ID कॉपी हो गया: $adminUpiId", Toast.LENGTH_SHORT).show()
-                                            }
-                                        ) {
-                                            Icon(Icons.Default.ContentCopy, contentDescription = "UPI कॉपी", tint = Color(0xFFFFD700))
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            if (isAdmin) {
-                                Button(
-                                    onClick = { showAddDialog = true },
-                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFFD700), contentColor = Color(0xFF0F172A)),
-                                    shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    Icon(Icons.Default.PersonAdd, null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("मेंबर जोड़ें", fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                                }
-                            }
-                            Button(
-                                onClick = {
-                                    val nowStr = dateFormatter.format(Date())
-                                    val sb = StringBuilder()
-                                    sb.append("🦚 *${committee.name} - किस्त रिपोर्ट*\n")
-                                    sb.append("📅 *तारीख:* $nowStr\n")
-                                    sb.append("🔄 *दौर:* #${committee.roundNumber} | *किस्त:* ${BcCalculator.formatRupees(installmentAmount)}\n")
-                                    sb.append("⏰ *Last Due Date:* हर महीने की $dueDayOfMonth तारीख\n")
-                                    if (adminUpiId.isNotBlank()) {
-                                        sb.append("💳 *UPI ID:* $adminUpiId\n")
-                                    }
-                                    sb.append("━━━━━━━━━━━━━━━\n")
-                                    members.forEachIndexed { idx, m ->
-                                        val ts = paymentTimestamps[m.id]
-                                        val mode = paymentModes[m.id]?.let { " [$it]" } ?: ""
-                                        val tInfo = if (ts != null) " (${dateFormatter.format(Date(ts))})$mode" else mode
-                                        if (m.isPaid) {
-                                            sb.append("${idx + 1}. ✅ *${m.name}* - जमा$tInfo\n")
-                                        } else {
-                                            val fTxt = if (currentLateFine > 0L) " + ₹$currentLateFine फाइन" else ""
-                                            sb.append("${idx + 1}. ⏳ *${m.name}* - बाकी$fTxt\n")
-                                        }
-                                    }
-                                    sb.append("━━━━━━━━━━━━━━━\nकुल जमा: $paidCount / ${members.size} सदस्य")
-                                    val intent = Intent(Intent.ACTION_SEND).apply {
-                                        type = "text/plain"
-                                        putExtra(Intent.EXTRA_TEXT, sb.toString())
-                                    }
-                                    context.startActivity(Intent.createChooser(intent, "हिसाब शेयर करें"))
-                                },
-                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF16A34A), contentColor = Color.White),
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Icon(Icons.Default.Share, null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("WhatsApp शेयर", fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                            }
-                        }
+                    Column {
+                        Text("कुल सदस्य", color = Color(0xFFD0ECE7), fontSize = 12.sp)
+                        Text("${members.size}", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("जमा", color = Color(0xFFA5D6A7), fontSize = 12.sp)
+                        Text("$paidCount", color = Color(0xFF69F0AE), fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text("बाकी", color = Color(0xFFFFAB91), fontSize = 12.sp)
+                        Text("$pendingCount", color = Color(0xFFFF5252), fontSize = 20.sp, fontWeight = FontWeight.Bold)
                     }
                 }
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "किस्त: ₹$installmentAmount • अंतिम तिथि: $dueDayOfMonth तारीख" +
+                            if (currentLateFine > 0L) " • लेट फाइन: ₹$currentLateFine" else "",
+                    color = Color(0xFFE0F2F1),
+                    fontSize = 12.sp
+                )
             }
+        }
 
-            // टैब स्विचर: सदस्य किस्त बनाम 1 साल लेजर
-            item {
+        Spacer(modifier = Modifier.height(10.dp))
+
+        // टैब स्विचर: 0 = सदस्य व किस्त, 1 = 1 साल का लेज़र (12 महीने)
+        TabRow(
+            selectedTabIndex = selectedTab,
+            containerColor = Color.White,
+            contentColor = headerGreen
+        ) {
+            Tab(
+                selected = selectedTab == 0,
+                onClick = { selectedTab = 0 },
+                text = { Text("सदस्य व किस्त", fontWeight = FontWeight.Bold) }
+            )
+            Tab(
+                selected = selectedTab == 1,
+                onClick = { selectedTab = 1 },
+                text = { Text("1 साल का लेज़र", fontWeight = FontWeight.Bold) }
+            )
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        if (selectedTab == 0) {
+            if (isAdmin) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    FilterChip(
-                        selected = selectedTab == 0,
-                        onClick = { selectedTab = 0 },
-                        label = { Text("सदस्य व किस्त (${members.size})", fontWeight = FontWeight.Bold) },
-                        leadingIcon = { Icon(Icons.Default.Group, null, modifier = Modifier.size(16.dp)) },
-                        modifier = Modifier.weight(1f)
-                    )
-                    FilterChip(
-                        selected = selectedTab == 1,
-                        onClick = { selectedTab = 1 },
-                        label = { Text("1 साल लेजर (${yearlyRounds.size} दौर)", fontWeight = FontWeight.Bold) },
-                        leadingIcon = { Icon(Icons.Default.History, null, modifier = Modifier.size(16.dp)) },
-                        modifier = Modifier.weight(1f)
-                    )
+                    Button(
+                        onClick = { contactPickerLauncher.launch(null) },
+                        modifier = Modifier.weight(1f),
+                        colors = ButtonDefaults.buttonColors(containerColor = actionGreen),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Icon(Icons.Default.PersonAdd, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("फोनबुक से जोड़ें", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    OutlinedButton(
+                        onClick = { showManualAddDialog = true },
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("लिखकर", fontSize = 13.sp)
+                    }
                 }
+                Spacer(modifier = Modifier.height(10.dp))
             }
 
-            if (selectedTab == 0) {
-                // क्रैश सुरक्षा: यदि अभी कोई मेंबर नहीं जुड़ा है
-                if (members.isEmpty()) {
-                    item {
-                        Card(
-                            shape = RoundedCornerShape(16.dp),
-                            modifier = Modifier.fillMaxWidth()
+            LazyColumn(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(members) { member ->
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = CardDefaults.cardColors(containerColor = Color.White),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Column(
+                            Box(
                                 modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(24.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    .size(40.dp)
+                                    .background(
+                                        if (member.isPaid) Color(0xFFE8F5E9) else Color(0xFFFFEBEE),
+                                        CircleShape
+                                    ),
+                                contentAlignment = Alignment.Center
                             ) {
-                                Icon(Icons.Default.GroupAdd, null, modifier = Modifier.size(40.dp), tint = Color.Gray)
-                                Text("अभी इस ग्रुप में कोई सदस्य नहीं जुड़ा है", fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                                Text("ऊपर 'मेंबर जोड़ें' बटन से सदस्यों को जोड़ें", fontSize = 12.sp, color = Color.Gray)
+                                Text(
+                                    text = member.name.take(1).uppercase().ifBlank { "M" },
+                                    color = if (member.isPaid) Color(0xFF2E7D32) else Color(0xFFC62828),
+                                    fontWeight = FontWeight.Bold
+                                )
                             }
-                        }
-                    }
-                } else {
-                    items(members, key = { it.id }) { member ->
-                        val ts = paymentTimestamps[member.id]
-                        val modeLabel = paymentModes[member.id]
-                        val totalDue = installmentAmount + currentLateFine
 
-                        Card(
-                            shape = RoundedCornerShape(16.dp),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                            border = BorderStroke(
-                                1.2.dp,
-                                if (member.isPaid) Color(0xFF16A34A).copy(alpha = 0.6f)
-                                else if (overdueDays > 0) Color(0xFFDC2626).copy(alpha = 0.7f)
-                                else Color(0xFFDC2626).copy(alpha = 0.35f)
-                            ),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(modifier = Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
+                            Spacer(modifier = Modifier.width(12.dp))
+
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(member.name, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                                Text(
+                                    text = "${member.mobile} • ₹$installmentAmount",
+                                    fontSize = 12.sp,
+                                    color = Color.Gray
+                                )
+                            }
+
+                            if (isAdmin) {
+                                Button(
+                                    onClick = { onToggleInstallment(member) },
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = if (member.isPaid) Color(0xFF2E7D32) else Color(0xFFD32F2F)
+                                    ),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                    shape = RoundedCornerShape(8.dp)
                                 ) {
-                                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(42.dp)
-                                                .clip(CircleShape)
-                                                .background(if (member.isPaid) Color(0xFFDCFCE7) else Color(0xFFFEE2E2)),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Icon(
-                                                imageVector = if (member.isPaid) Icons.Default.CheckCircle else Icons.Default.Schedule,
-                                                contentDescription = null,
-                                                tint = if (member.isPaid) Color(0xFF15803D) else Color(0xFFDC2626)
-                                            )
-                                        }
-                                        Spacer(Modifier.width(12.dp))
-                                        Column {
-                                            Text(member.name, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                                            if (member.mobileNumber.isNotBlank()) {
-                                                Text("📱 ${member.mobileNumber}", fontSize = 12.sp, color = Color.Gray)
-                                            }
-                                            if (member.isPaid) {
-                                                val tLabel = if (ts != null) dateFormatter.format(Date(ts)) else "जमा दर्ज"
-                                                val mTag = if (modeLabel != null) " • $modeLabel" else ""
-                                                Text(
-                                                    "✅ जमा: ${BcCalculator.formatRupees(installmentAmount)}$mTag • $tLabel",
-                                                    fontSize = 12.sp,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    color = Color(0xFF15803D)
-                                                )
-                                            } else {
-                                                Text(
-                                                    text = if (currentLateFine > 0L) "बाकी: ${BcCalculator.formatRupees(installmentAmount)} + ₹$currentLateFine फाइन = ${BcCalculator.formatRupees(totalDue)}"
-                                                    else "बाकी किस्त: ${BcCalculator.formatRupees(installmentAmount)}",
-                                                    fontSize = 12.sp,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    color = Color(0xFFDC2626)
-                                                )
-                                            }
-                                        }
-                                    }
-
-                                    if (isAdmin) {
-                                        Button(
-                                            onClick = {
-                                                if (!member.isPaid) {
-                                                    memberForModeDialog = member
-                                                } else {
-                                                    onToggleInstallment(member)
-                                                }
-                                            },
-                                            colors = ButtonDefaults.buttonColors(
-                                                containerColor = if (member.isPaid) Color(0xFF475569) else Color(0xFF16A34A),
-                                                contentColor = Color.White
-                                            ),
-                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                            shape = RoundedCornerShape(10.dp),
-                                            modifier = Modifier.height(34.dp)
-                                        ) {
-                                            Text(if (member.isPaid) "बाकी करें" else "जमा करें", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                                        }
-                                    }
+                                    Text(if (member.isPaid) "जमा" else "बाकी", fontSize = 12.sp)
                                 }
-
-                                // यदि किस्त बाकी है और एडमिन UPI ID सेट है, तो सीधा UPI भुगतान बटन दिखाएं
-                                if (!member.isPaid && adminUpiId.isNotBlank()) {
-                                    OutlinedButton(
-                                        onClick = {
-                                            try {
-                                                val upiUri = Uri.parse(
-                                                    "upi://pay?pa=${Uri.encode(adminUpiId)}&pn=${Uri.encode(adminUpiName)}&am=$totalDue&cu=INR&tn=${Uri.encode("${committee.name} Round ${committee.roundNumber} - ${member.name}")}"
-                                                )
-                                                val intent = Intent(Intent.ACTION_VIEW, upiUri)
-                                                context.startActivity(Intent.createChooser(intent, "UPI ऐप चुनें"))
-                                            } catch (_: Exception) {
-                                                Toast.makeText(context, "कोई UPI ऐप नहीं मिला", Toast.LENGTH_SHORT).show()
-                                            }
-                                        },
-                                        shape = RoundedCornerShape(10.dp),
-                                        border = BorderStroke(1.dp, Color(0xFF2563EB)),
-                                        modifier = Modifier.fillMaxWidth().height(34.dp),
-                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                                    ) {
-                                        Icon(Icons.Default.QrCode, null, modifier = Modifier.size(16.dp), tint = Color(0xFF2563EB))
-                                        Spacer(Modifier.width(6.dp))
-                                        Text(
-                                            "UPI / QR से जमा करें (${BcCalculator.formatRupees(totalDue)})",
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = Color(0xFF2563EB)
-                                        )
-                                    }
+                                IconButton(onClick = { onDeleteMember(member) }) {
+                                    Icon(Icons.Default.Delete, contentDescription = "Remove", tint = Color.Gray)
                                 }
+                            } else {
+                                Text(
+                                    text = if (member.isPaid) "✓ जमा" else "बाकी",
+                                    color = if (member.isPaid) Color(0xFF2E7D32) else Color(0xFFD32F2F),
+                                    fontWeight = FontWeight.Bold
+                                )
                             }
                         }
                     }
                 }
-            } else {
-                // 1 साल (12 महीने) का लेजर व राउंड इतिहास
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 if (yearlyRounds.isEmpty()) {
                     item {
-                        Card(shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(24.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Icon(Icons.Default.EventNote, null, modifier = Modifier.size(40.dp), tint = Color.Gray)
-                                Text("अभी तक कोई पिछला दौर दर्ज नहीं है", fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                                Text("जैसे-जैसे हर महीने बोली पूरी होगी, 12 महीनों का पूरा रिकॉर्ड यहाँ सुरक्षित रहेगा", fontSize = 12.sp, color = Color.Gray)
-                            }
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = CardDefaults.cardColors(containerColor = Color.White),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Text(
+                                text = "अभी कोई पिछला राउंड रिकॉर्ड नहीं है।",
+                                modifier = Modifier.padding(16.dp),
+                                color = Color.Gray
+                            )
                         }
                     }
                 } else {
                     items(yearlyRounds) { round ->
                         Card(
-                            shape = RoundedCornerShape(16.dp),
-                            border = BorderStroke(1.dp, Color(0xFFFFD700).copy(alpha = 0.5f)),
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = CardDefaults.cardColors(containerColor = Color.White),
+                            shape = RoundedCornerShape(10.dp)
                         ) {
-                            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text("दौर #${round.roundNumber}", fontWeight = FontWeight.ExtraBold, fontSize = 15.sp, color = Color(0xFFD97706))
+                            Column(modifier = Modifier.padding(12.dp)) {
+                                Text(
+                                    text = "राउंड ${round.roundNumber} • विजेता: ${round.winnerName}",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 15.sp,
+                                    color = headerGreen
+                                )
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = "बोली राशि: ₹${round.winningBid}",
+                                    fontSize = 13.sp,
+                                    color = Color(0xFF111B21)
+                                )
+                                if (round.completedAt > 0L) {
                                     Text(
-                                        dateFormatter.format(round.createdAt?.toDate() ?: java.util.Date()),
-                                        
+                                        text = dateFormatter.format(Date(round.completedAt)),
                                         fontSize = 11.sp,
                                         color = Color.Gray
                                     )
                                 }
-                                Text("🏆 विजेता: ${round.winnerName}", fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("बोली राशि: ${BcCalculator.formatRupees(round.winningBid)}", fontSize = 12.sp, color = Color(0xFFDC2626))
-                        Text("विजेता को मिले: ${BcCalculator.formatRupees(round.netPayableToWinner)}", fontSize = 12.sp, color = Color(0xFF16A34A), fontWeight = FontWeight.Bold)
-                    }
-
                             }
                         }
                     }
@@ -495,68 +316,74 @@ fun MembersAndInstallmentsScreen(
         }
     }
 
-    // पेमेंट मोड चुनने का डायलॉग (Cash / Online UPI / QR)
-    memberForModeDialog?.let { targetMember ->
+    if (showManualAddDialog) {
         AlertDialog(
-            onDismissRequest = { memberForModeDialog = null },
-            title = { Text("पेमेंट का तरीका चुनें", fontWeight = FontWeight.Bold) },
+            onDismissRequest = { showManualAddDialog = false },
+            title = { Text("नया सदस्य जोड़ें") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("${targetMember.name} की किस्त किस माध्यम से जमा हुई है?")
-                    listOf("Cash (नकद)", "UPI / Online", "QR Scan").forEach { mode ->
-                        Button(
-                            onClick = {
-                                paymentTimestamps = paymentTimestamps + (targetMember.id to System.currentTimeMillis())
-                                paymentModes = paymentModes + (targetMember.id to mode)
-                                onToggleInstallment(targetMember)
-                                memberForModeDialog = null
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(mode, fontWeight = FontWeight.Bold)
-                        }
-                    }
-                }
-            },
-            confirmButton = {},
-            dismissButton = {
-                TextButton(onClick = { memberForModeDialog = null }) { Text("रद्द करें") }
-            }
-        )
-    }
-
-    // नया सदस्य जोड़ने का डायलॉग
-    if (showAddDialog) {
-        AlertDialog(
-            onDismissRequest = { showAddDialog = false },
-            title = { Text("नया सदस्य जोड़ें", fontWeight = FontWeight.Bold) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedTextField(value = newName, onValueChange = { newName = it }, label = { Text("सदस्य का नाम") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(
+                        value = newName,
+                        onValueChange = { newName = it },
+                        label = { Text("सदस्य का नाम") },
+                        singleLine = true
+                    )
                     OutlinedTextField(
                         value = newMobile,
-                        onValueChange = { if (it.length <= 10) newMobile = it.filter { ch -> ch.isDigit() } },
-                        label = { Text("मोबाइल नंबर (10 अंक)") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
+                        onValueChange = { newMobile = it },
+                        label = { Text("मोबाइल नंबर") },
+                        singleLine = true
                     )
                 }
             },
             confirmButton = {
-                Button(onClick = {
-                    if (newName.isNotBlank()) {
-                        onAddMember(newName.trim(), newMobile.trim())
-                        newName = ""
-                        newMobile = ""
-                        showAddDialog = false
-                        Toast.makeText(context, "नया सदस्य जुड़ गया", Toast.LENGTH_SHORT).show()
+                Button(
+                    onClick = {
+                        if (newName.isNotBlank() && newMobile.isNotBlank()) {
+                            onAddMember(newName.trim(), newMobile.trim())
+                            newName = ""
+                            newMobile = ""
+                            showManualAddDialog = false
+                        }
                     }
-                }) { Text("जोड़ें") }
+                ) {
+                    Text("जोड़ें")
+                }
             },
             dismissButton = {
-                TextButton(onClick = { showAddDialog = false }) { Text("रद्द करें") }
+                TextButton(onClick = { showManualAddDialog = false }) {
+                    Text("रद्द करें")
+                }
             }
         )
     }
+}
+
+private fun extractNameAndPhone(context: Context, contactUri: Uri): Pair<String, String>? {
+    var name = ""
+    var phone = ""
+    context.contentResolver.query(contactUri, null, null, null, null)?.use { cursor ->
+        if (cursor.moveToFirst()) {
+            val idIdx = cursor.getColumnIndex(ContactsContract.Contacts._ID)
+            val nameIdx = cursor.getColumnIndex(ContactsContract.Contacts.DISPLAY_NAME)
+            val hasPhoneIdx = cursor.getColumnIndex(ContactsContract.Contacts.HAS_PHONE_NUMBER)
+            if (nameIdx >= 0) name = cursor.getString(nameIdx) ?: ""
+            if (idIdx >= 0 && hasPhoneIdx >= 0 && cursor.getInt(hasPhoneIdx) > 0) {
+                val id = cursor.getString(idIdx)
+                context.contentResolver.query(
+                    ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                    null,
+                    "${ContactsContract.CommonDataKinds.Phone.CONTACT_ID} = ?",
+                    arrayOf(id),
+                    null
+                )?.use { phoneCursor ->
+                    if (phoneCursor.moveToFirst()) {
+                        val numberIdx = phoneCursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.NUMBER)
+                        if (numberIdx >= 0) phone = phoneCursor.getString(numberIdx) ?: ""
+                    }
+                }
+            }
+        }
+    }
+    return if (name.isNotBlank() && phone.isNotBlank()) Pair(name, phone) else null
 }
