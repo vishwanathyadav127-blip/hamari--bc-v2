@@ -33,7 +33,6 @@ import com.google.firebase.firestore.firestore
 import kotlinx.coroutines.tasks.await
 import java.text.SimpleDateFormat
 import java.util.Calendar
-import java.util.Date
 import java.util.Locale
 
 @Composable
@@ -110,7 +109,6 @@ fun MembersAndInstallmentsScreen(
             .background(Color(0xFFF5F6F8))
             .padding(12.dp)
     ) {
-        // ऊपर कुल सदस्य / जमा / बाकी का सार
         Card(
             modifier = Modifier.fillMaxWidth(),
             colors = CardDefaults.cardColors(containerColor = headerGreen),
@@ -146,7 +144,6 @@ fun MembersAndInstallmentsScreen(
 
         Spacer(modifier = Modifier.height(10.dp))
 
-        // टैब स्विचर: 0 = सदस्य व किस्त, 1 = 1 साल का लेज़र (12 महीने)
         TabRow(
             selectedTabIndex = selectedTab,
             containerColor = Color.White,
@@ -231,7 +228,7 @@ fun MembersAndInstallmentsScreen(
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(member.name, fontWeight = FontWeight.Bold, fontSize = 15.sp)
                                 Text(
-                                    text = "${member.mobile} • ₹$installmentAmount",
+                                    text = "${member.mobileNumber} • ₹$installmentAmount",
                                     fontSize = 12.sp,
                                     color = Color.Gray
                                 )
@@ -301,9 +298,9 @@ fun MembersAndInstallmentsScreen(
                                     fontSize = 13.sp,
                                     color = Color(0xFF111B21)
                                 )
-                                if (round.completedAt > 0L) {
+                                round.createdAt?.toDate()?.let { date ->
                                     Text(
-                                        text = dateFormatter.format(Date(round.completedAt)),
+                                        text = dateFormatter.format(date),
                                         fontSize = 11.sp,
                                         color = Color.Gray
                                     )
