@@ -202,7 +202,7 @@ fun HomeDashboardScreen(
                 }
             }
 
-            // 1. Live Bidding Hero Card
+            // 1. Live Bidding Hero Card (साफ़ लेआउट — अतिरिक्त टेक्स्ट और सफेद बटन हटाया गया)
             Card(
                 shape = RoundedCornerShape(22.dp),
                 colors = CardDefaults.cardColors(
@@ -307,34 +307,6 @@ fun HomeDashboardScreen(
                                 )
                             }
                         }
-                    } else {
-                        Text(
-                            text = "लाइव बोली कक्ष (WhatsApp जैसा चैट और बोली)",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onPrimary
-                        )
-                    }
-
-                    Button(
-                        onClick = onOpenLiveBidding,
-                        shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.surface,
-                            contentColor = MaterialTheme.colorScheme.primary
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(52.dp)
-                            .testTag("open_live_bidding_button")
-                    ) {
-                        Icon(imageVector = Icons.Filled.Gavel, contentDescription = null)
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = if (committee.isLive) "लाइव बोली कक्ष में जाएं" else "बोली कक्ष खोलें (Live Bidding)",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
-                        )
                     }
 
                     if (isAdmin && !committee.isLive) {
@@ -384,7 +356,7 @@ fun HomeDashboardScreen(
                 }
             }
 
-            // 2. Quick Metric Grid (चयनित BC ग्रुप के अनुसार सुरक्षित गणना)
+            // 2. Quick Metric Grid (चयनित BC ग्रुप के अनुसार सुरक्षित गणना — इनवाइट कोड कार्ड हटाया गया)
             val baseInstallment = activeBcAmount / activeBcMembers.coerceAtLeast(1L)
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -404,27 +376,16 @@ fun HomeDashboardScreen(
                 )
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                MetricTile(
-                    icon = Icons.Filled.EmojiEvents,
-                    label = "मासिक किस्त",
-                    value = if (selectedGroupTab.id == committee.id && committee.winnerDeclared && committee.perMemberInstallment > 0) {
-                        BcCalculator.formatRupees(committee.perMemberInstallment)
-                    } else {
-                        BcCalculator.formatRupees(baseInstallment)
-                    },
-                    modifier = Modifier.weight(1f)
-                )
-                MetricTile(
-                    icon = Icons.Filled.Key,
-                    label = "इनवाइट कोड",
-                    value = committee.inviteCode.ifBlank { "KRISHIV" },
-                    modifier = Modifier.weight(1f)
-                )
-            }
+            MetricTile(
+                icon = Icons.Filled.EmojiEvents,
+                label = "मासिक किस्त",
+                value = if (selectedGroupTab.id == committee.id && committee.winnerDeclared && committee.perMemberInstallment > 0) {
+                    BcCalculator.formatRupees(committee.perMemberInstallment)
+                } else {
+                    BcCalculator.formatRupees(baseInstallment)
+                },
+                modifier = Modifier.fillMaxWidth()
+            )
 
             // 3. Winner & Installment Calculation Card
             if (committee.winnerDeclared) {
