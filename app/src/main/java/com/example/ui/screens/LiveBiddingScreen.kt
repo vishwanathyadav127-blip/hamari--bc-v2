@@ -26,7 +26,6 @@ import androidx.compose.ui.unit.sp
 import com.example.model.BidMessage
 import com.example.model.Committee
 import java.text.SimpleDateFormat
-import java.util.Date
 import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -90,7 +89,7 @@ fun LiveBiddingScreen(
                             maxLines = 1
                         )
                         Text(
-                            text = "₹${committee.totalAmount} • $timerText",
+                            text = "₹${committee.totalBcAmount} • $timerText",
                             fontSize = 12.sp,
                             color = if (countdownRemainingSeconds > 0L) Color(0xFFFFEB3B) else Color(0xFFD0ECE7),
                             maxLines = 1
@@ -133,15 +132,13 @@ fun LiveBiddingScreen(
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 items(bids) { msg ->
-                    val isMineOrAdmin = msg.senderId == currentUserId
+                    val isMineOrAdmin = msg.senderUid == currentUserId
                     val timeFormat = SimpleDateFormat("hh:mm a", Locale.getDefault())
-                    val timeText = if (msg.timestamp > 0L) {
-                        timeFormat.format(Date(msg.timestamp))
-                    } else {
-                        ""
-                    }
-                    val displayText = if (msg.bidAmount > 0L) {
-                        "${msg.bidAmount}"
+                    val timeText = msg.createdAt?.toDate()?.let {
+                        timeFormat.format(it)
+                    } ?: ""
+                    val displayText = if (msg.amount > 0L) {
+                        "${msg.amount}"
                     } else {
                         msg.message
                     }
