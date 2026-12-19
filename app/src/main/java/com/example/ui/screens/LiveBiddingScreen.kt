@@ -13,7 +13,6 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -98,11 +97,22 @@ fun LiveBiddingScreen(
                 },
                 actions = {
                     if (isAdmin) {
-                        IconButton(onClick = onEndAndDeclareWinner) {
-                            Icon(
-                                imageVector = Icons.Default.NotificationsActive,
-                                contentDescription = "End & Notify",
-                                tint = Color(0xFFFFD54F)
+                        Button(
+                            onClick = onEndAndDeclareWinner,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color(0xFFFFD54F),
+                                contentColor = Color(0xFF111B21)
+                            ),
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            modifier = Modifier
+                                .height(34.dp)
+                                .padding(end = 4.dp)
+                        ) {
+                            Text(
+                                text = "बंद करें",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.ExtraBold
                             )
                         }
                     }
